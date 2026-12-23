@@ -9,7 +9,7 @@ import textwrap
 import threading
 from pathlib import Path
 
-ROUNDS = 5
+from ocean import DIVES, FRAME, LOGO, ROUNDS, draw_scene, meters
 
 # Most common to rarest: (emoji, points, color)
 RARITIES = {
@@ -68,11 +68,10 @@ def judge(question, answer):
 
 
 def draw(screen, header, lines, footer=""):
-    """Draw (text, attribute) lines, wrapped and clipped. Returns the end of the last line."""
+    """Draw (text, attribute) lines, wrapped and clipped. Returns the row of the last line."""
     screen.erase()
     height, width = screen.getmaxyx()
     room = max(width - 5, 1)
-    x = 0
 
     def put(row, text, attr):
         if row < height:
@@ -87,20 +86,59 @@ def draw(screen, header, lines, footer=""):
         for part in textwrap.wrap(text, room) or [""]:
             if y < height - 1:
                 put(y, part, attr)
-                x = screen.getyx()[1]
             y += 1
     put(height - 1, footer, curses.A_DIM)
-    return min(y - 1, max(height - 2, 0)), min(x, width - 1)
+    return y - 1
 
 
-def wait_key(screen, view, keys):
-    """Show a view until one of the keys is pressed, redrawing on resize."""
+def draw_panel(screen, header, lines, footer, depth, below=0):
+    """Draw lines at the bottom center with the ocean above, keeping `below` rows free under
+    them. Returns the left edge and width of the panel."""
+    draw(screen, header, [], footer)
+    height, width = screen.getmaxyx()
+    size = max(min(60, width - 4), 1)
+    left = max((width - size) // 2, 0)
+    wrapped = [(part, attr) for text, attr in lines for part in textwrap.wrap(text, size) or [""]]
+    bottom = height - 1 - below
+    top = max(bottom - len(wrapped), 1)
+    draw_scene(screen, 1, depth, reserved=height - top + 1)
+    for y, (text, attr) in enumerate(wrapped[:max(bottom - top, 0)], top):
+        try:
+            screen.addnstr(y, left, text, size, attr)
+        except curses.error:
+            pass  # window too small
+    return left, size
+
+
+def wait_key(screen, view, keys, depth=None, panel=False):
+    """Show a view until one of the keys is pressed. With a depth, the ocean is shown too:
+    above the text for a panel, else below it."""
     curses.flushinp()
+    if depth is not None:
+        screen.timeout(int(FRAME * 1000))
     while True:
-        draw(screen, *view)
+        if panel:
+            draw_panel(screen, *view, depth)
+        else:
+            y = draw(screen, *view)
+            if depth is not None:
+                draw_scene(screen, y + 2, depth)
         key = read_key(screen)
         if key in keys:
+            screen.timeout(-1)
             return key
+
+
+def dive(screen, header, start, end):
+    """Move the diver down from one depth to another. Any key skips the animation."""
+    curses.flushinp()
+    screen.timeout(int(FRAME * 1000))
+    for row in range(start, end + 1):
+        draw(screen, header, [], "Any key: skip")
+        draw_scene(screen, 1, row)
+        if isinstance(read_key(screen), str):
+            break
+    screen.timeout(-1)
 
 
 def read_key(screen):
@@ -110,31 +148,62 @@ def read_key(screen):
         return None
 
 
-def ask(screen, header, question):
+def draw_question(screen, header, question, answer, cursor, depth, footer):
+    """Draw the ocean, the question and the answer box, leaving the cursor in the box."""
+    left, box = draw_panel(screen, header, [(question, curses.A_BOLD)], footer, depth, below=3)
+    height = screen.getmaxyx()[0]
+    room = box - 4
+    if room < 1 or height < 5:
+        return
+    top = height - 4
+    start = max(cursor - room + 1, 0)  # scroll long answers
+    try:
+        screen.addstr(top, left, "+" + "-" * (box - 2) + "+")
+        screen.addstr(top + 1, left, "|" + " " * (box - 2) + "|")
+        screen.addstr(top + 2, left, "+" + "-" * (box - 2) + "+")
+        screen.addstr(top + 1, left + 2, answer[start:cursor])
+        position = screen.getyx()
+        screen.addstr(answer[cursor:start + room])
+        screen.move(*position)
+    except curses.error:
+        pass  # window is being resized
+
+
+def ask(screen, header, question, depth):
     answer = ""
+    cursor = 0
     curses.flushinp()
     curses.curs_set(1)
+    screen.timeout(int(FRAME * 1000))
     while True:
-        room = max(screen.getmaxyx()[1] - 10, 1)
-        # A trailing space would be lost in wrapping, so the cursor is placed separately
-        y, x = draw(screen, header, [(question, curses.A_BOLD), ("", 0), (">", 0)],
-                    "Enter: submit   Ctrl+C: quit")
-        try:
-            screen.addstr(y, x + 1, answer[-room:])
-        except curses.error:
-            pass
+        draw_question(screen, header, question, answer, cursor, depth,
+                      "Enter: submit   Left/Right: move cursor   Ctrl+C: quit")
         key = read_key(screen)
         if key in ("\n", "\r", curses.KEY_ENTER):
             if answer.strip():
+                screen.timeout(-1)
                 curses.curs_set(0)
                 return answer.strip()
+        elif key == curses.KEY_LEFT:
+            cursor = max(cursor - 1, 0)
+        elif key == curses.KEY_RIGHT:
+            cursor = min(cursor + 1, len(answer))
+        elif key == curses.KEY_HOME:
+            cursor = 0
+        elif key == curses.KEY_END:
+            cursor = len(answer)
         elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
-            answer = answer[:-1]
+            if cursor:
+                answer = answer[:cursor - 1] + answer[cursor:]
+                cursor -= 1
+        elif key == curses.KEY_DC:
+            answer = answer[:cursor] + answer[cursor + 1:]
         elif isinstance(key, str) and key.isprintable() and len(answer) < 200:
-            answer += key
+            answer = answer[:cursor] + key + answer[cursor:]
+            cursor += 1
 
 
-def judge_with_spinner(screen, header, question, answer):
+def judge_with_spinner(screen, header, question, answer, depth):
     """Judge in the background so the screen stays alive. Returns the verdict or an error."""
     result = []
 
@@ -148,10 +217,10 @@ def judge_with_spinner(screen, header, question, answer):
     thread.start()
     frame = 0
     while thread.is_alive():
-        draw(screen, header, [(question, curses.A_BOLD), ("", 0), (f"> {answer}", 0), ("", 0),
-                              ("Judging" + "." * (frame % 4), curses.A_DIM)])
+        draw_question(screen, header, question, answer, 0, depth,
+                      "Judging" + "." * (frame // 4 % 4))
         screen.refresh()
-        thread.join(0.3)
+        thread.join(FRAME)
         frame += 1
     return result[0]
 
@@ -169,14 +238,21 @@ def play(screen, questions):
     for color in range(1, 8):
         curses.init_pair(color, color, -1)
 
+    enter = ("\n", "\r", curses.KEY_ENTER)
+    logo = LOGO if screen.getmaxyx()[1] > max(map(len, LOGO)) + 5 else ["CLILLION"]
+    wait_key(screen, (" ONE IN A CLILLION ", [(line, curses.A_BOLD) for line in logo] + [
+        ("", 0), ("The rarer your answer, the deeper you dive.", 0)],
+        "Enter: start   Ctrl+C: quit"), enter, 0)
+
     score = 0
+    depth = 0  # the diver stays here between rounds
     history = []
     for number, question in enumerate(questions, 1):
         header = f" Round {number}/{len(questions)}   Score {score}   ONE IN A CLILLION "
         while True:
-            answer = ask(screen, header, question)
-            while isinstance(verdict := judge_with_spinner(screen, header, question, answer),
-                             Exception):
+            answer = ask(screen, header, question, depth)
+            while isinstance(verdict := judge_with_spinner(
+                    screen, header, question, answer, depth), Exception):
                 view = (header, [("Claude couldn't judge that:", curses.A_BOLD),
                                  (str(verdict), 0)], "r: try again   q: quit")
                 if wait_key(screen, view, ("r", "q")) == "q":
@@ -184,10 +260,10 @@ def play(screen, questions):
             if verdict["fits"]:
                 break
             label, _, attr = grade(verdict)
-            view = (header, [(question, curses.A_BOLD), ("", 0), (f"> {answer}", 0), ("", 0),
+            view = (header, [(question, curses.A_BOLD), (f"> {answer}", 0), ("", 0),
                              (label, attr), (verdict["comment"], 0)],
                     "Enter: try again   s: skip (0 points)")
-            if wait_key(screen, view, ("\n", "\r", curses.KEY_ENTER, "s")) == "s":
+            if wait_key(screen, view, (*enter, "s"), depth, panel=True) == "s":
                 break
 
         label, points, attr = grade(verdict)
@@ -195,18 +271,20 @@ def play(screen, questions):
         history.append((question, answer, label, points, attr))
         if not verdict["fits"]:
             continue
+        previous, depth = depth, depth + DIVES[verdict["rarity"]]
+        dive(screen, header, previous, depth)
         header = f" Round {number}/{len(questions)}   Score {score}   ONE IN A CLILLION "
         wait_key(screen, (header, [
-            (question, curses.A_BOLD), ("", 0), (f"> {answer}", 0), ("", 0),
+            (question, curses.A_BOLD), (f"> {answer}", 0), ("", 0),
             (f"{label}  +{points}", attr), (verdict["comment"], 0),
-        ], "Enter: continue"), ("\n", "\r", curses.KEY_ENTER))
+        ], "Enter: continue"), enter, depth, panel=True)
 
     best = 100 * len(questions)
     lines = []
     for number, (question, answer, label, points, attr) in enumerate(history, 1):
         short = textwrap.shorten(answer, 30, placeholder="...") if " " in answer else answer[:30]
         lines += [(f"{number}. {question}: {short}", 0), (f"{label}  +{points}", attr), ("", 0)]
-    lines.append((f"TOTAL {score} / {best}", curses.A_BOLD))
+    lines.append((f"TOTAL {score} / {best}   DEPTH {meters(depth):,} m", curses.A_BOLD))
     wait_key(screen, (" ONE IN A CLILLION   Final breakdown ", lines, "q: quit"), ("q",))
 
 
