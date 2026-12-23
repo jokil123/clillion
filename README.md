@@ -34,7 +34,8 @@ A fitting answer gets a rarity, from most common to rarest:
 
 Each answer takes your diver deeper, past the twilight and midnight zones down to the abyss
 and the trenches. A perfect game of 500 points nearly reaches the deepest point on Earth.
-At the end you see a breakdown of every round, your total score and your final depth.
+At the end you see a breakdown of every round, your total score and your final depth,
+plus an example One in a Clillion answer from Claude for each question.
 
 ## Requirements
 
@@ -65,6 +66,7 @@ python3 clillion.py my_questions.txt
 | Left / Right, Home / End | Move the cursor        |
 | Any key                | Skip the dive animation  |
 | `s`                    | Skip a round (0 points)  |
+| Up / Down              | Scroll the final breakdown |
 | `r`                    | Retry if judging failed  |
 | `q` / Ctrl+C           | Quit                     |
 
