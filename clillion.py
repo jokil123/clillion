@@ -73,14 +73,24 @@ def load_env(path=Path(__file__).with_name(".env")):
 
 
 load_env()
-API_URL = os.environ.get("KICONNECT_BASE_URL", "https://chat.kiconnect.nrw/api/v1")
-API_MODEL = os.environ.get("KICONNECT_MODEL", "mistralai-mistral-small-4-119b")
+# The judge works with any OpenAI-compatible chat completions API
+API_URL = os.environ.get("CLILLION_API_URL", "").strip()
+API_MODEL = os.environ.get("CLILLION_MODEL", "").strip()
+API_KEY = os.environ.get("CLILLION_API_KEY", "").strip()  # optional, local servers often need none
+
+
+def config_error():
+    """Says which settings the judge is missing, or returns None."""
+    missing = [name for name, value in (("CLILLION_API_URL", API_URL), ("CLILLION_MODEL", API_MODEL))
+               if not value]
+    if missing:
+        return f"{' and '.join(missing)} not set (environment or .env file), see the README"
+    return None
 
 
 def judge(question, answer):
-    key = os.environ.get("KICONNECT_API_KEY")
-    if not key:
-        raise RuntimeError("KICONNECT_API_KEY is not set (environment or .env file)")
+    if error := config_error():
+        raise RuntimeError(error)
     body = {
         "model": API_MODEL,
         "messages": [
@@ -94,7 +104,8 @@ def judge(question, answer):
     request = urllib.request.Request(
         API_URL.rstrip("/") + "/chat/completions",
         data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        headers={"Content-Type": "application/json",
+                 **({"Authorization": f"Bearer {API_KEY}"} if API_KEY else {})},
     )
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
@@ -350,7 +361,8 @@ def final_screen(screen, header, lines):
             scroll += 1
 
 
-ASKED = Path(__file__).with_name("asked.txt")
+# The web server gives every player their own file
+ASKED = Path(os.environ.get("CLILLION_ASKED") or Path(__file__).with_name("asked.txt"))
 
 
 def pick_questions(questions):
@@ -379,6 +391,8 @@ def pick_questions(questions):
 
 def main():
     """Load questions from a file, or from every .txt file in a directory (questions/ by default)."""
+    if error := config_error():
+        sys.exit(error)
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("questions")
     files = sorted(path.glob("*.txt")) if path.is_dir() else [path]
     if not files:

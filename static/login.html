@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#04121f">
+<title>One in a Clillion</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="login">
+  <form id="form">
+    <pre aria-hidden="true">  ____ _     ___ _     _     ___ ___  _   _
+ / ___| |   |_ _| |   | |   |_ _/ _ \| \ | |
+| |   | |    | || |   | |    | | | | |  \| |
+| |___| |___ | || |___| |___ | | |_| | |\  |
+ \____|_____|___|_____|_____|___\___/|_| \_|</pre>
+    <h1 id="title">Log in</h1>
+    <p>The rarer your answer, the deeper you dive.</p>
+    <label>Name
+      <input type="text" name="name" autocomplete="username" autocapitalize="none"
+             autocorrect="off" spellcheck="false" maxlength="32" required>
+    </label>
+    <label>Password
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <div class="error" id="error" role="alert"></div>
+    <button class="primary" type="submit" id="submit">Log in</button>
+    <button class="switch" type="button" id="switch" hidden>New here? Create an account</button>
+  </form>
+</main>
+<script>
+const form = document.getElementById("form");
+const error = document.getElementById("error");
+const password = form.elements.password;
+let signup = false;
+
+function setMode(on) {
+  signup = on;
+  const label = on ? "Create account" : "Log in";
+  document.getElementById("title").textContent = label;
+  document.getElementById("submit").textContent = label;
+  document.getElementById("switch").textContent =
+    on ? "Already have an account? Log in" : "New here? Create an account";
+  password.autocomplete = on ? "new-password" : "current-password";
+  password.minLength = on ? 6 : 0;
+  error.textContent = "";
+}
+
+fetch("/config").then(r => r.json()).then(config => {
+  if (config.user) location.replace("/");
+  document.getElementById("switch").hidden = !config.signup;
+}).catch(() => {});
+
+document.getElementById("switch").addEventListener("click", () => setMode(!signup));
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  error.textContent = "";
+  const body = new URLSearchParams(new FormData(form));
+  if (signup) body.set("signup", "1");
+  try {
+    const response = await fetch("/login", {method: "POST", body});
+    const reply = await response.json();
+    if (reply.ok) location.replace("/");
+    else error.textContent = reply.error || "That didn't work.";
+  } catch {
+    error.textContent = "Can't reach the server.";
+  }
+});
+</script>
+</body>
+</html>

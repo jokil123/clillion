@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#04121f">
+<title>One in a Clillion</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <strong>ONE IN A CLILLION</strong>
+    <span class="user" id="user"></span>
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  </header>
+  <div id="screen">
+    <div id="terminal"></div>
+    <div class="overlay" id="overlay" hidden>
+      <div>
+        <p id="message"></p>
+        <button class="primary" id="again">Play again</button>
+      </div>
+    </div>
+  </div>
+  <div id="touch">
+    <form id="compose" autocomplete="off">
+      <input type="text" id="typing" placeholder="Tap to type your answer" enterkeyhint="send"
+             autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Type">
+    </form>
+    <div id="keys">
+      <button class="wide" data-key="enter">Enter</button>
+      <button data-key="backspace" aria-label="Backspace">⌫</button>
+      <button data-key="left" aria-label="Left">←</button>
+      <button data-key="right" aria-label="Right">→</button>
+      <button data-key="up" aria-label="Up">↑</button>
+      <button data-key="down" aria-label="Down">↓</button>
+      <button data-key="s" aria-label="Skip">s</button>
+      <button data-key="r" aria-label="Retry">r</button>
+      <button data-key="q" aria-label="Quit">q</button>
+    </div>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-unicode11@0.8.0/lib/addon-unicode11.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
