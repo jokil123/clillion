@@ -55,11 +55,14 @@ Questions don't repeat between games. Every question you get is saved to `asked.
 to the game, and only unasked ones are picked. Once all of them have been asked, the list
 starts over. Delete `asked.txt` to start over yourself.
 
-To use your own questions, pass a text file with one question per line (at least 5
-different ones):
+On startup the game loads every `.txt` file in `questions/`, one question per line, and
+merges them, dropping duplicates. To add your own, drop another `.txt` file in there. To play
+with only some questions, pass a single file or a different directory (at least 5 different
+questions in total):
 
 ```sh
 python3 clillion.py my_questions.txt
+python3 clillion.py my_question_folder/
 ```
 
 ### Controls
@@ -78,4 +81,5 @@ python3 clillion.py my_questions.txt
 
 - `clillion.py`: the game loop, the curses interface and the Claude judge
 - `ocean.py`: the animated ASCII ocean, the diver and the depth zones
-- `questions.txt`: 1,000 built-in questions
+- `questions/clillion.txt`: 1,000 built-in questions
+- `questions/krillion.txt`: 1,013 prompts from past Krillion Daily Dives (Aug 1 to Dec 23, 2026)

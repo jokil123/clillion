@@ -345,11 +345,17 @@ def pick_questions(questions):
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else Path(__file__).with_name("questions.txt")
-    try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError) as e:
-        sys.exit(f"Can't read questions: {e}")
+    """Load questions from a file, or from every .txt file in a directory (questions/ by default)."""
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("questions")
+    files = sorted(path.glob("*.txt")) if path.is_dir() else [path]
+    if not files:
+        sys.exit(f"No .txt question files in {path}")
+    lines = []
+    for file in files:
+        try:
+            lines += file.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            sys.exit(f"Can't read questions: {e}")
     questions = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
     if len(questions) < ROUNDS:
         sys.exit(f"Need at least {ROUNDS} different questions in {path}")
