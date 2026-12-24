@@ -2,11 +2,13 @@
 """One in a Clillion: give fitting answers that nobody else would think of."""
 import curses
 import json
+import os
 import random
-import subprocess
 import sys
 import textwrap
 import threading
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from ocean import DIVES, FRAME, LOGO, ROUNDS, draw_scene, meters
@@ -58,17 +60,48 @@ SCHEMA = {
 }
 
 
+def load_env(path=Path(__file__).with_name(".env")):
+    """Fill missing environment variables from a KEY=value .env file next to the script."""
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        key, sep, value = line.strip().partition("=")
+        if sep and key and not key.startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+load_env()
+API_URL = os.environ.get("KICONNECT_BASE_URL", "https://chat.kiconnect.nrw/api/v1")
+API_MODEL = os.environ.get("KICONNECT_MODEL", "mistralai-mistral-small-4-119b")
+
+
 def judge(question, answer):
-    result = subprocess.run(
-        ["claude", "-p", "--safe-mode", "--no-session-persistence", "--tools", "",
-         "--model", "sonnet", "--effort", "low", "--system-prompt", SYSTEM,
-         "--output-format", "json", "--json-schema", json.dumps(SCHEMA)],
-        input=json.dumps({"question": question, "answer": answer}, ensure_ascii=False),
-        capture_output=True, text=True, timeout=120,
+    key = os.environ.get("KICONNECT_API_KEY")
+    if not key:
+        raise RuntimeError("KICONNECT_API_KEY is not set (environment or .env file)")
+    body = {
+        "model": API_MODEL,
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": json.dumps(
+                {"question": question, "answer": answer}, ensure_ascii=False)},
+        ],
+        "response_format": {"type": "json_schema", "json_schema": {
+            "name": "verdict", "strict": True, "schema": SCHEMA}},
+    }
+    request = urllib.request.Request(
+        API_URL.rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
-    return json.loads(result.stdout)["structured_output"]
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            reply = json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"HTTP {error.code}: {error.read().decode(errors='replace')}")
+    return json.loads(reply["choices"][0]["message"]["content"])
 
 
 def wrap(lines, room):
@@ -261,7 +294,7 @@ def play(screen, questions):
             answer = ask(screen, header, question, depth)
             while isinstance(verdict := judge_with_spinner(
                     screen, header, question, answer, depth), Exception):
-                view = (header, [("Claude couldn't judge that:", curses.A_BOLD),
+                view = (header, [("The judge couldn't judge that:", curses.A_BOLD),
                                  (str(verdict), 0)], "r: try again   q: quit")
                 if wait_key(screen, view, ("r", "q")) == "q":
                     return
