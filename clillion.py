@@ -317,6 +317,33 @@ def final_screen(screen, header, lines):
             scroll += 1
 
 
+ASKED = Path(__file__).with_name("asked.txt")
+
+
+def pick_questions(questions):
+    """Pick ROUNDS questions that haven't been asked yet and remember them in asked.txt.
+
+    Once fewer than ROUNDS are left, the rest are used up and the list starts over."""
+    try:
+        asked = set(ASKED.read_text(encoding="utf-8").splitlines())
+    except (OSError, UnicodeDecodeError):
+        asked = set()
+    fresh = [question for question in questions if question not in asked]
+    if len(fresh) >= ROUNDS:
+        picked = random.sample(fresh, ROUNDS)
+        asked.update(picked)
+    else:  # start over, but finish the unasked ones first
+        rest = [question for question in questions if question not in fresh]
+        picked = fresh + random.sample(rest, ROUNDS - len(fresh))
+        random.shuffle(picked)
+        asked = set(picked)
+    try:
+        ASKED.write_text("".join(f"{question}\n" for question in sorted(asked)), encoding="utf-8")
+    except OSError:
+        pass  # still playable, the next game just can't remember this one
+    return picked
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else Path(__file__).with_name("questions.txt")
     try:
@@ -326,7 +353,7 @@ def main():
     questions = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
     if len(questions) < ROUNDS:
         sys.exit(f"Need at least {ROUNDS} different questions in {path}")
-    curses.wrapper(play, random.sample(questions, ROUNDS))
+    curses.wrapper(play, pick_questions(questions))
 
 
 if __name__ == "__main__":

@@ -51,6 +51,10 @@ plus an example One in a Clillion answer from Claude for each question.
 python3 clillion.py
 ```
 
+Questions don't repeat between games. Every question you get is saved to `asked.txt` next
+to the game, and only unasked ones are picked. Once all of them have been asked, the list
+starts over. Delete `asked.txt` to start over yourself.
+
 To use your own questions, pass a text file with one question per line (at least 5
 different ones):
 
