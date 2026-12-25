@@ -396,6 +396,9 @@ async def security_headers(request, handler):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    # Files in the Nix store all date from 1970, so Last-Modified never changes and browsers
+    # would keep old pages and scripts for years. They are small, so skip caching altogether.
+    response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 
