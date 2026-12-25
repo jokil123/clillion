@@ -4,6 +4,7 @@ import curses
 import json
 import os
 import random
+import signal
 import sys
 import textwrap
 import threading
@@ -23,6 +24,7 @@ RARITIES = {
     "One in a Clillion": ("🦐", 100, curses.COLOR_MAGENTA),
 }
 MISS = ("❌", 0, curses.COLOR_RED)
+ENTER = ("\n", "\r", curses.KEY_ENTER)
 
 SYSTEM = """You judge a party game. Players get a question and try to give a valid answer
 that as few other people as possible would give.
@@ -231,7 +233,7 @@ def ask(screen, header, question, depth):
         draw_question(screen, header, question, answer, cursor, depth,
                       "Enter: submit   Left/Right: move cursor   Ctrl+C: quit")
         key = read_key(screen)
-        if key in ("\n", "\r", curses.KEY_ENTER):
+        if key in ENTER:
             if answer.strip():
                 screen.timeout(-1)
                 curses.curs_set(0)
@@ -284,18 +286,35 @@ def grade(verdict):
     return f"{emoji} {name.upper()}", points, curses.color_pair(color) | curses.A_BOLD
 
 
-def play(screen, questions):
+def redraw_on_signal(screen):
+    """Repaint everything on SIGUSR1, which the web server sends when a browser (re)connects
+    with an empty terminal. Leaving and re-entering curses also restores the terminal modes."""
+    def redraw(*_):
+        curses.endwin()
+        screen.refresh()
+
+    if hasattr(signal, "SIGUSR1"):  # not on Windows
+        signal.signal(signal.SIGUSR1, redraw)
+
+
+def run(screen, questions):
+    """Show the title, then play games until the player quits."""
+    redraw_on_signal(screen)
     curses.curs_set(0)
     curses.use_default_colors()
     for color in range(1, 8):
         curses.init_pair(color, color, -1)
 
-    enter = ("\n", "\r", curses.KEY_ENTER)
     logo = LOGO if screen.getmaxyx()[1] > max(map(len, LOGO)) + 5 else ["CLILLION"]
     wait_key(screen, (" ONE IN A CLILLION ", [(line, curses.A_BOLD) for line in logo] + [
         ("", 0), ("The rarer your answer, the deeper you dive.", 0)],
-        "Enter: start   Ctrl+C: quit"), enter, 0)
+        "Enter: start   Ctrl+C: quit"), ENTER, 0)
+    while play(screen, pick_questions(questions)):
+        pass
 
+
+def play(screen, questions):
+    """Play one game. Returns whether the player wants another one."""
     score = 0
     depth = 0  # the diver stays here between rounds
     history = []
@@ -308,14 +327,14 @@ def play(screen, questions):
                 view = (header, [("The judge couldn't judge that:", curses.A_BOLD),
                                  (str(verdict), 0)], "r: try again   q: quit")
                 if wait_key(screen, view, ("r", "q")) == "q":
-                    return
+                    return False
             if verdict["fits"]:
                 break
             label, _, attr = grade(verdict)
             view = (header, [(question, curses.A_BOLD), (f"> {answer}", 0), ("", 0),
                              (label, attr), (verdict["comment"], 0)],
                     "Enter: try again   s: skip (0 points)")
-            if wait_key(screen, view, (*enter, "s"), depth, panel=True) == "s":
+            if wait_key(screen, view, (*ENTER, "s"), depth, panel=True) == "s":
                 break
 
         label, points, attr = grade(verdict)
@@ -329,7 +348,7 @@ def play(screen, questions):
         wait_key(screen, (header, [
             (question, curses.A_BOLD), (f"> {answer}", 0), ("", 0),
             (f"{label}  +{points}", attr), (verdict["comment"], 0),
-        ], "Enter: continue"), enter, depth, panel=True)
+        ], "Enter: continue"), ENTER, depth, panel=True)
 
     best = 100 * len(questions)
     lines = []
@@ -339,22 +358,23 @@ def play(screen, questions):
         lines += [(f"{number}. {question}: {short}", 0), (f"{label}  +{points}", attr),
                   (f"🦐 A One in a Clillion: {example}", clillion), ("", 0)]
     lines.append((f"TOTAL {score} / {best}   DEPTH {meters(depth):,} m", curses.A_BOLD))
-    final_screen(screen, " ONE IN A CLILLION   Final breakdown ", lines)
+    return final_screen(screen, " ONE IN A CLILLION   Final breakdown ", lines)
 
 
 def final_screen(screen, header, lines):
-    """Show the breakdown until q is pressed, scrolling with the arrow keys if it is long."""
+    """Show the breakdown, scrolling with the arrow keys if it is long, until r or q is pressed.
+    Returns whether to play again."""
     curses.flushinp()
     scroll = 0
     while True:
         height, width = screen.getmaxyx()
         hidden = max(len(wrap(lines, max(width - 5, 1))) - (height - 3), 0)
         scroll = min(scroll, hidden)
-        footer = "Up/Down: scroll   q: quit" if hidden else "q: quit"
+        footer = "r: play again   q: quit" + ("   Up/Down: scroll" if hidden else "")
         draw(screen, header, lines, footer, scroll)
         key = read_key(screen)
-        if key == "q":
-            return
+        if key in ("r", "q"):
+            return key == "r"
         if key == curses.KEY_UP:
             scroll = max(scroll - 1, 0)
         elif key == curses.KEY_DOWN:
@@ -406,7 +426,7 @@ def main():
     questions = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
     if len(questions) < ROUNDS:
         sys.exit(f"Need at least {ROUNDS} different questions in {path}")
-    curses.wrapper(play, pick_questions(questions))
+    curses.wrapper(run, questions)
 
 
 if __name__ == "__main__":

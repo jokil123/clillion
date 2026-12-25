@@ -34,6 +34,7 @@ STATIC = HERE / "static"
 COOKIE = "clillion_session"
 SESSION_DAYS = 30
 MAX_GAMES = 20
+KEEP_MINUTES = 60  # how long a game waits for its player to come back
 NAME = re.compile(r"^[a-z0-9_.-]{1,32}$")
 ITERATIONS = 200_000
 
@@ -206,6 +207,8 @@ def spawn(name, rows, cols, questions):
         "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "CLILLION_ASKED": str(asked),
     }
     argv = [sys.executable, str(HERE / "clillion.py"), *([questions] if questions else [])]
+    # Inherited by the game, so a repaint request can't kill it before it handles them
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)
     pid, fd = pty.fork()
     if pid == 0:  # the child becomes the game
         try:
@@ -215,7 +218,112 @@ def spawn(name, rows, cols, questions):
         finally:
             os._exit(1)
     os.set_blocking(fd, False)
+    os.set_inheritable(fd, False)  # keep it out of the other games
     return pid, fd
+
+
+class Game:
+    """A player's running game. It outlives its connection, so a browser that went away (or
+    another one of the same player) can pick it up again."""
+
+    def __init__(self, games, name, rows, cols, questions):
+        self.games = games
+        self.name = name
+        self.viewer = None  # queue of the connected browser: output (bytes) or events (str)
+        self.left = 0  # when the last browser disconnected
+        self.timer = None
+        self.ending = None
+        self.loop = asyncio.get_running_loop()
+        self.pid, self.fd = spawn(name, rows, cols, questions)
+        self.loop.add_reader(self.fd, self.read)
+        games[name] = self
+
+    def read(self):
+        try:
+            data = os.read(self.fd, 65536)
+        except OSError:  # the game has exited
+            data = b""
+        if not data:
+            self.stop()
+        elif self.viewer:  # else nobody is watching, and attaching repaints everything
+            self.viewer.put_nowait(data)
+
+    def attach(self, rows, cols):
+        """Show the game to a new browser, replacing the previous one. Returns its queue."""
+        if self.viewer:
+            self.viewer.put_nowait("replaced")
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        self.viewer = asyncio.Queue()
+        self.resize(rows, cols)
+        os.kill(self.pid, signal.SIGUSR1)  # repaint
+        return self.viewer
+
+    def detach(self, viewer):
+        if self.viewer is viewer and not self.ending:
+            self.viewer = None
+            self.left = time.monotonic()
+            self.timer = self.loop.call_later(KEEP_MINUTES * 60, self.stop)
+
+    def write(self, text):
+        if not self.ending:
+            try:
+                os.write(self.fd, text.encode()[:4096])
+            except OSError:
+                pass
+
+    def resize(self, rows, cols):
+        if not self.ending:
+            set_size(self.fd, rows, cols)
+
+    def stop(self, event="exit"):
+        """End the game, if it hasn't ended by itself, and tell the browser."""
+        if self.ending:
+            return
+        if self.games.get(self.name) is self:
+            del self.games[self.name]
+        if self.timer:
+            self.timer.cancel()
+        self.loop.remove_reader(self.fd)
+        if self.viewer:
+            self.viewer.put_nowait(event)
+        os.kill(self.pid, signal.SIGHUP)  # not reaped yet, so the pid is still ours
+        self.ending = asyncio.create_task(self.clean_up())
+        ENDING.add(self.ending)
+        self.ending.add_done_callback(ENDING.discard)
+
+    async def clean_up(self):
+        await self.loop.run_in_executor(None, reap, self.pid)
+        os.close(self.fd)
+
+
+ENDING = set()  # clean-ups still running
+
+
+def make_room(games):
+    """End the game that was left the longest ago. Returns False if all are being played."""
+    left = [game for game in games.values() if not game.viewer]
+    if not left:
+        return False
+    min(left, key=lambda game: game.left).stop()
+    return True
+
+
+async def forward(viewer, ws):
+    """Send a game's output and events to the browser until the game or its turn ends."""
+    try:
+        while True:
+            item = await viewer.get()
+            if isinstance(item, bytes):
+                await ws.send_bytes(item)
+                continue
+            await ws.send_json({"type": item})
+            if item != "pong":
+                await ws.close()
+                return
+    except ConnectionError:
+        pass  # the browser is gone
 
 
 async def game(request):
@@ -226,35 +334,17 @@ async def game(request):
     origin = request.headers.get("Origin", "")
     if origin.split("://", 1)[-1] != request.host:
         raise web.HTTPForbidden()
-    if len(request.app["games"]) >= MAX_GAMES:
+    games = request.app["games"]
+    if name not in games and len(games) >= MAX_GAMES and not make_room(games):
         raise web.HTTPServiceUnavailable(text="Too many games right now, try again later.")
 
     ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 16)
     await ws.prepare(request)
     rows = clamp(request.query.get("rows"), 5, 300, 24)
     cols = clamp(request.query.get("cols"), 10, 500, 80)
-    pid, fd = spawn(name, rows, cols, request.app["questions"])
-    request.app["games"].add(pid)
-    loop = asyncio.get_running_loop()
-    output = asyncio.Queue()
-
-    def readable():
-        try:
-            data = os.read(fd, 65536)
-        except OSError:  # the game has exited
-            data = b""
-        output.put_nowait(data)
-        if not data:
-            loop.remove_reader(fd)
-
-    async def forward():
-        while data := await output.get():
-            await ws.send_bytes(data)
-        await ws.send_json({"type": "exit"})
-        await ws.close()
-
-    loop.add_reader(fd, readable)
-    sender = asyncio.create_task(forward())
+    current = games.get(name) or Game(games, name, rows, cols, request.app["questions"])
+    viewer = current.attach(rows, cols)
+    sender = asyncio.create_task(forward(viewer, ws))
     try:
         async for message in ws:
             if message.type != WSMsgType.TEXT:
@@ -263,25 +353,25 @@ async def game(request):
                 event = json.loads(message.data)
             except ValueError:
                 continue
+            if current.viewer is not viewer:
+                continue  # another browser has taken over
             if event.get("type") == "input" and isinstance(event.get("data"), str):
-                try:
-                    os.write(fd, event["data"].encode()[:4096])
-                except OSError:
-                    pass
+                current.write(event["data"])
             elif event.get("type") == "resize":
-                set_size(fd, clamp(event.get("rows"), 5, 300, rows),
-                         clamp(event.get("cols"), 10, 500, cols))
+                current.resize(clamp(event.get("rows"), 5, 300, rows),
+                               clamp(event.get("cols"), 10, 500, cols))
+            elif event.get("type") == "ping":
+                viewer.put_nowait("pong")
     finally:
-        loop.remove_reader(fd)
         sender.cancel()
-        try:
-            os.kill(pid, signal.SIGHUP)
-        except ProcessLookupError:
-            pass
-        await loop.run_in_executor(None, reap, pid)
-        os.close(fd)
-        request.app["games"].discard(pid)
+        current.detach(viewer)
     return ws
+
+
+async def stop_games(app):
+    for current in list(app["games"].values()):
+        current.stop("restart")
+    await asyncio.gather(*ENDING)
 
 
 def reap(pid):
@@ -313,7 +403,8 @@ def make_app(signup=False, questions=None):
     app = web.Application(middlewares=[security_headers])
     app["signup"] = signup
     app["questions"] = questions
-    app["games"] = set()
+    app["games"] = {}  # player name -> Game
+    app.on_shutdown.append(stop_games)
     app.add_routes([
         web.get("/", index),
         web.get("/login", login_page),
@@ -331,7 +422,7 @@ def main():
     parser.add_argument("command", nargs="?", help="adduser NAME, deluser NAME, or a "
                         "question file or directory to play with")
     parser.add_argument("user", nargs="?")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", help="address to listen on (default: all, IPv4 and IPv6)")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--signup", action="store_true",
                         help="let anyone create an account on the login page")

@@ -4,7 +4,8 @@ if (touch) document.body.classList.add("touch");
 
 const KEYS = {
   enter: "\r", backspace: "\x7f",
-  left: "\x1b[D", right: "\x1b[C", up: "\x1b[A", down: "\x1b[B",
+  // Application mode codes, which curses switches the terminal to
+  left: "\x1bOD", right: "\x1bOC", up: "\x1bOA", down: "\x1bOB",
 };
 const MIN_COLUMNS = 56; // the game looks best at 60 or more
 
@@ -37,10 +38,11 @@ if (touch) {
 
 let socket = null;
 
+// Returns whether the data could be sent
 function send(data) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({type: "input", data}));
-  }
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify({type: "input", data}));
+  return true;
 }
 
 // Size ------------------------------------------------------------------------------------
@@ -79,17 +81,37 @@ function showOverlay(message, button) {
   overlay.hidden = false;
 }
 
+let attempt = 0; // the newest call to connect(), older ones give up
+let retries = 0;
+let lost = false; // disconnected in the middle of a game, which waits on the server
+
+function connectionLost() {
+  socket = null;
+  lost = true;
+  if (document.hidden) return; // reconnects when the player comes back
+  if (retries < 4) {
+    setTimeout(() => { if (lost && !document.hidden) connect(); }, 500 * 2 ** retries++);
+  } else {
+    showOverlay("The connection was lost.", "Reconnect");
+  }
+}
+
 async function connect() {
+  const mine = ++attempt;
+  const old = socket;
+  socket = null;
+  lost = false;
+  old?.close();
   overlay.hidden = true;
-  term.reset();
   layout();
   let config;
   try {
     config = await (await fetch("/config", {cache: "no-store"})).json();
   } catch {
-    showOverlay("Can't reach the server.", "Try again");
+    if (mine === attempt) connectionLost();
     return;
   }
+  if (mine !== attempt) return;
   if (!config.user) {
     location.replace("/login");
     return;
@@ -101,26 +123,63 @@ async function connect() {
   const ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
   socket = ws;
-  let finished = false;
+  let ended = null; // why the server ended the connection
   ws.onopen = () => {
+    if (socket !== ws) return;
+    term.reset(); // the server repaints the running game
+    ws.send(JSON.stringify({type: "resize", cols: term.cols, rows: term.rows}));
     if (!touch) term.focus();
   };
   ws.onmessage = event => {
+    if (socket !== ws) return;
+    lastMessage = Date.now();
     if (typeof event.data === "string") {
-      if (JSON.parse(event.data).type === "exit") finished = true;
+      const {type} = JSON.parse(event.data);
+      if (type === "exit" || type === "replaced") ended = type;
     } else {
+      retries = 0;
       term.write(new Uint8Array(event.data));
     }
   };
   ws.onclose = () => {
     if (socket !== ws) return;
+    if (!ended) return connectionLost();
     socket = null;
-    if (finished) showOverlay("Thanks for diving!", "Play again");
-    else showOverlay("The connection was lost.", "Reconnect");
+    if (ended === "exit") {
+      clearTyping();
+      showOverlay("Thanks for diving!", "Play again");
+    } else {
+      showOverlay("Your game is open in another tab or device.", "Continue here");
+    }
   };
 }
 
-document.getElementById("again").addEventListener("click", connect);
+document.getElementById("again").addEventListener("click", () => {
+  retries = 0;
+  connect();
+});
+
+// Phones cut the connection of pages in the background, sometimes without telling the page.
+// So when the player returns, reconnect if it is gone or doesn't answer.
+let lastMessage = 0;
+function comeBack() {
+  if (document.hidden) return;
+  if (lost) {
+    retries = 0;
+    connect();
+  } else if (socket && socket.readyState === WebSocket.OPEN) {
+    const ws = socket;
+    const asked = Date.now();
+    ws.send(JSON.stringify({type: "ping"}));
+    setTimeout(() => {
+      if (socket === ws && lastMessage < asked && !document.hidden) connect();
+    }, 2500);
+  }
+}
+document.addEventListener("visibilitychange", comeBack);
+addEventListener("pageshow", event => { if (event.persisted) comeBack(); });
+addEventListener("online", comeBack);
+
 term.onData(send);
 
 // Touch controls --------------------------------------------------------------------------
@@ -132,8 +191,8 @@ typing.addEventListener("input", () => {
   const now = typing.value;
   let same = 0;
   while (same < typed.length && same < now.length && typed[same] === now[same]) same++;
-  send(KEYS.backspace.repeat([...typed.slice(same)].length) + now.slice(same));
-  typed = now;
+  // While disconnected keep `typed` as it is, so the next input sends what was missed
+  if (send(KEYS.backspace.repeat([...typed.slice(same)].length) + now.slice(same))) typed = now;
 });
 
 function clearTyping() {
@@ -143,8 +202,7 @@ function clearTyping() {
 
 document.getElementById("compose").addEventListener("submit", event => {
   event.preventDefault();
-  send(KEYS.enter);
-  clearTyping();
+  if (send(KEYS.enter)) clearTyping();
 });
 
 for (const button of document.querySelectorAll("#keys button")) {
@@ -152,11 +210,9 @@ for (const button of document.querySelectorAll("#keys button")) {
   button.addEventListener("pointerdown", event => {
     event.preventDefault();
     const key = button.dataset.key;
-    send(KEYS[key] || key);
-    if (key === "enter") clearTyping();
-    else if (key === "backspace") typed = typing.value = [...typed].slice(0, -1).join("");
-    else if (KEYS[key]) clearTyping(); // after moving the cursor the box no longer matches
-    else typed = typing.value += key;
+    if (!send(KEYS[key] || key)) return;
+    if (key === "backspace") typed = typing.value = [...typed].slice(0, -1).join("");
+    else clearTyping(); // the box no longer matches after moving the cursor or a command key
   });
   button.addEventListener("click", event => event.preventDefault());
 }

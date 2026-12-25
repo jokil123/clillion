@@ -103,6 +103,12 @@ to log everyone out), and every player has their own list of asked questions in
 `data/asked/`. The whole `data/` directory is gitignored. Set `CLILLION_DATA` to keep
 this data somewhere else, for example when the code lives in a read-only directory.
 
+A game keeps running on the server when its page is closed, reloaded or suspended in the
+background, and continues where it was when the player comes back, also from another tab or
+device. Each player has one game, shown in one place at a time. A game nobody returns to ends
+after an hour (`KEEP_MINUTES` in `web.py`), or earlier if the server needs room for a new one.
+Restarting the server ends all games.
+
 On phones, type in the box under the game and use the key row for Enter, Backspace, the
 arrows, `s`, `r` and `q`. The font shrinks on narrow screens to fit the game.
 
@@ -120,7 +126,7 @@ against the page's origin.
 | Any key                | Skip the dive animation  |
 | `s`                    | Skip a round (0 points)  |
 | Up / Down              | Scroll the final breakdown |
-| `r`                    | Retry if judging failed  |
+| `r`                    | Play again after a game, retry if judging failed |
 | `q` / Ctrl+C           | Quit                     |
 
 ## Files
