@@ -109,8 +109,9 @@ device. Each player has one game, shown in one place at a time. A game nobody re
 after an hour (`KEEP_MINUTES` in `web.py`), or earlier if the server needs room for a new one.
 Restarting the server ends all games.
 
-On phones, type in the box under the game and use the key row for Enter, Backspace, the
-arrows, `s`, `r` and `q`. The font shrinks on narrow screens to fit the game.
+On phones, tap the game to open the keyboard. The page lays a real text box over the game's
+answer box, which phone keyboards handle better, and sends other keys straight to the game.
+The font shrinks on narrow screens to fit the game.
 
 Passwords travel in plain text over HTTP, so put the server behind a reverse proxy with
 HTTPS (Caddy, nginx, ...) before exposing it to the internet. The proxy has to pass

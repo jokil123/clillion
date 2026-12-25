@@ -17,28 +17,15 @@
   </header>
   <div id="screen">
     <div id="terminal"></div>
+    <form id="compose" autocomplete="off">
+      <input type="text" id="typing" placeholder="Type your answer" enterkeyhint="send"
+             autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Type">
+    </form>
     <div class="overlay" id="overlay" hidden>
       <div>
         <p id="message"></p>
         <button class="primary" id="again">Play again</button>
       </div>
-    </div>
-  </div>
-  <div id="touch">
-    <form id="compose" autocomplete="off">
-      <input type="text" id="typing" placeholder="Tap to type your answer" enterkeyhint="send"
-             autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Type">
-    </form>
-    <div id="keys">
-      <button class="wide" data-key="enter">Enter</button>
-      <button data-key="backspace" aria-label="Backspace">⌫</button>
-      <button data-key="left" aria-label="Left">←</button>
-      <button data-key="right" aria-label="Right">→</button>
-      <button data-key="up" aria-label="Up">↑</button>
-      <button data-key="down" aria-label="Down">↓</button>
-      <button data-key="s" aria-label="Skip">s</button>
-      <button data-key="r" aria-label="Retry or play again">r</button>
-      <button data-key="q" aria-label="Quit">q</button>
     </div>
   </div>
 </div>

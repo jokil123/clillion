@@ -30,7 +30,7 @@ term.unicode.activeVersion = "11";
 term.open(document.getElementById("terminal"));
 
 if (touch) {
-  // Typing goes through the box below the terminal, which phone keyboards handle better
+  // Typing goes through a text box on top of the game, which phone keyboards handle better
   term.textarea.setAttribute("inputmode", "none");
   term.textarea.readOnly = true;
   document.getElementById("terminal").addEventListener("click", () => typing.focus());
@@ -57,6 +57,7 @@ function layout() {
   const size = Math.max(8, Math.min(15, Math.floor(width / (MIN_COLUMNS * 0.6))));
   if (term.options.fontSize !== size) term.options.fontSize = size;
   fit.fit();
+  if (touch) placeTyping(); // the rows can move without changing
 }
 
 term.onResize(({cols, rows}) => {
@@ -184,6 +185,9 @@ term.onData(send);
 
 // Touch controls --------------------------------------------------------------------------
 
+const compose = document.getElementById("compose");
+let boxed = false; // the text box lies on top of the game's answer box
+
 // Send what changed in the box as typing and backspaces. Comparing whole values copes with
 // autocorrect and predictive text, which replace words instead of sending keys.
 let typed = "";
@@ -192,7 +196,9 @@ typing.addEventListener("input", () => {
   let same = 0;
   while (same < typed.length && same < now.length && typed[same] === now[same]) same++;
   // While disconnected keep `typed` as it is, so the next input sends what was missed
-  if (send(KEYS.backspace.repeat([...typed.slice(same)].length) + now.slice(same))) typed = now;
+  if (!send(KEYS.backspace.repeat([...typed.slice(same)].length) + now.slice(same))) return;
+  typed = now;
+  if (!boxed) clearTyping(); // a key for the game, like r or q, not an answer
 });
 
 function clearTyping() {
@@ -200,21 +206,57 @@ function clearTyping() {
   typed = "";
 }
 
-document.getElementById("compose").addEventListener("submit", event => {
+// The open keyboard covers the home bar, so the page drops the room it keeps for it
+typing.addEventListener("focus", () => { document.body.classList.add("keyboard"); relayout(); });
+typing.addEventListener("blur", () => { document.body.classList.remove("keyboard"); relayout(); });
+
+compose.addEventListener("submit", event => {
   event.preventDefault();
-  if (send(KEYS.enter)) clearTyping();
+  // While boxed the answer stays until the game moves on, as it does in the game's own box
+  if (send(KEYS.enter) && !boxed) clearTyping();
 });
 
-for (const button of document.querySelectorAll("#keys button")) {
-  // pointerdown with preventDefault keeps the keyboard open while tapping keys
-  button.addEventListener("pointerdown", event => {
-    event.preventDefault();
-    const key = button.dataset.key;
-    if (!send(KEYS[key] || key)) return;
-    if (key === "backspace") typed = typing.value = [...typed].slice(0, -1).join("");
-    else clearTyping(); // the box no longer matches after moving the cursor or a command key
+// The game's answer box: a +---+ border, a |   | row and another border at the bottom
+function findBox() {
+  const buffer = term.buffer.active;
+  const line = y => buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? "";
+  const top = term.rows - 4;
+  if (top < 1) return null;
+  const border = /\+-{3,}\+/.exec(line(top));
+  if (!border || line(top + 2).indexOf(border[0]) !== border.index) return null;
+  if (line(top + 1)[border.index] !== "|") return null;
+  return {row: top, col: border.index, width: border[0].length};
+}
+
+function placeTyping() {
+  const box = findBox();
+  if (!!box !== boxed) clearTyping(); // a new question, or the game moved on
+  boxed = !!box;
+  compose.classList.toggle("boxed", boxed);
+  if (!box) {
+    compose.removeAttribute("style");
+    return;
+  }
+  const cells = term.element.querySelector(".xterm-screen").getBoundingClientRect();
+  const screen = document.getElementById("screen").getBoundingClientRect();
+  const width = cells.width / term.cols;
+  const height = cells.height / term.rows;
+  Object.assign(compose.style, {
+    left: cells.left - screen.left + box.col * width + "px",
+    top: cells.top - screen.top + box.row * height + "px",
+    width: box.width * width + "px",
+    height: 3 * height + "px",
+    right: "auto",
+    bottom: "auto",
   });
-  button.addEventListener("click", event => event.preventDefault());
+}
+
+if (touch) {
+  let placing = 0;
+  term.onRender(() => {
+    cancelAnimationFrame(placing);
+    placing = requestAnimationFrame(placeTyping);
+  });
 }
 
 document.fonts?.ready.then(relayout);
